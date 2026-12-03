@@ -22,11 +22,11 @@ public final class RandomWalkSeries {
     }
 
     /**
-     * Appends {@code count} bars after the last bar of the series. The sequence of generated bars depends only on the
-     * total bar count, so growing a series gives the same bars as building it in one go.
+     * Appends {@code count} bars after the last bar of the series. The generated bar depends only on its series index,
+     * so growing a series gives the same bars as building it in one go. The first new index is the end index + 1, not
+     * the bar count: a series with a maximum bar count keeps fewer bars than it was given.
      */
     public static void append(BarSeries series, int count) {
-        // the end index, not the bar count: a series with a maximum bar count keeps fewer bars than it was given
         int first = series.isEmpty() ? 0 : series.getEndIndex() + 1;
         Random random = new Random(7);
         double price = 1000;
