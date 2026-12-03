@@ -26,7 +26,8 @@ public final class RandomWalkSeries {
      * total bar count, so growing a series gives the same bars as building it in one go.
      */
     public static void append(BarSeries series, int count) {
-        int first = series.getBarCount();
+        // the end index, not the bar count: a series with a maximum bar count keeps fewer bars than it was given
+        int first = series.isEmpty() ? 0 : series.getEndIndex() + 1;
         Random random = new Random(7);
         double price = 1000;
         for (int i = 0; i < first + count; i++) {
