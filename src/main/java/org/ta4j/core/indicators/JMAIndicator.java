@@ -3,16 +3,21 @@ package org.ta4j.core.indicators;
 import org.ta4j.core.BarSeries;
 import org.ta4j.core.Indicator;
 import org.ta4j.core.indicators.helpers.ClosePriceIndicator;
-import org.ta4j.core.indicators.helpers.NzIndicator;
-import org.ta4j.core.indicators.helpers.PreviousValueIndicator;
 import org.ta4j.core.num.Num;
 import org.ta4j.core.num.NumFactory;
 
 /**
  * Jurik Moving Average (JMA) indicator by everget. <a href="https://www.tradingview.com/script/nZuBWW9j-Jurik-Moving-Average/">TradingView</a>
+ *
+ * <p>
+ * The four recursions of the formula (the two EMA stages {@code e0} and {@code e1}, the phase-weighted follower {@code e2} and the JMA itself) advance
+ * together as one state per bar, so a value reads exactly one cached predecessor. In the former layout (one {@link RecursiveCachedIndicator} per stage, the
+ * follower reading the previous JMA through a previous-value wrapper) one bar recursed through all four stages: ta4j prefills a recursive indicator
+ * iteratively only when more than 100 bars are missing, so a first query up to 100 bars past the cached values ran ~100 such chains deep and overflowed a
+ * 512 KB thread stack. The arithmetic is unchanged, so the values are identical.
  */
 public class JMAIndicator extends RecursiveCachedIndicator<Num> {
-    private final Indicator<Num> e2Indicator;
+    private final StateIndicator state;
     private final int barCount;
 
     public JMAIndicator(BarSeries series, int barCount, int phase, int power) {
@@ -35,19 +40,13 @@ public class JMAIndicator extends RecursiveCachedIndicator<Num> {
         double beta = 0.45 * (barCount - 1) / (0.45 * (barCount - 1) + 2);
         double alpha = Math.pow(beta, power);
 
-        E0Indicator e0Indicator = new E0Indicator(indicator, alpha);
-        E1Indicator e1Indicator = new E1Indicator(indicator, e0Indicator, beta);
-        this.e2Indicator = new E2Indicator(e0Indicator, e1Indicator, this, phaseRatio, alpha);
+        this.state = new StateIndicator(indicator, alpha, beta, phaseRatio);
         this.barCount = barCount;
     }
 
     @Override
     protected Num calculate(int index) {
-        if (index == 0) {
-            return e2Indicator.getValue(index);
-        }
-
-        return e2Indicator.getValue(index).plus(getValue(index - 1));
+        return state.getValue(index).jma();
     }
 
     @Override
@@ -55,95 +54,66 @@ public class JMAIndicator extends RecursiveCachedIndicator<Num> {
         return barCount;
     }
 
-    private static class E0Indicator extends RecursiveCachedIndicator<Num> {
-        private final Indicator<Num> indicator;
-        private final double alpha;
-
-        public E0Indicator(Indicator<Num> indicator, double alpha) {
-            super(indicator);
-
-            this.indicator = indicator;
-            this.alpha = alpha;
-        }
-
-        @Override
-        protected Num calculate(int index) {
-            NumFactory numFactory = getBarSeries().numFactory();
-            if (index == 0) {
-                return indicator.getValue(index).multipliedBy(numFactory.numOf(1d - alpha));
-            }
-
-            return indicator.getValue(index).multipliedBy(numFactory.numOf(1d - alpha)).plus(numFactory.numOf(alpha).multipliedBy(getValue(index - 1)));
-        }
-
-        @Override
-        public int getCountOfUnstableBars() {
-            return 0;
-        }
+    /**
+     * The stages of one bar: the EMA stages {@code e0} and {@code e1}, the follower {@code e2} and the JMA value.
+     */
+    private record State(Num e0, Num e1, Num e2, Num jma) {
     }
 
-    private static class E1Indicator extends RecursiveCachedIndicator<Num> {
+    private static class StateIndicator extends RecursiveCachedIndicator<State> {
         private final Indicator<Num> indicator;
-        private final E0Indicator e0Indicator;
-        private final double beta;
+        private final Num zero;
+        private final Num alpha;
+        private final Num oneMinusAlpha;
+        private final Num beta;
+        private final Num oneMinusBeta;
+        private final Num phaseRatio;
+        private final Num alphaSquared;
+        private final Num oneMinusAlphaSquared;
 
-        public E1Indicator(Indicator<Num> indicator, E0Indicator e0Indicator, double beta) {
+        private StateIndicator(Indicator<Num> indicator, double alpha, double beta, double phaseRatio) {
             super(indicator);
 
+            NumFactory numFactory = indicator.getBarSeries().numFactory();
             this.indicator = indicator;
-            this.e0Indicator = e0Indicator;
-            this.beta = beta;
+            this.zero = numFactory.zero();
+            this.alpha = numFactory.numOf(alpha);
+            this.oneMinusAlpha = numFactory.numOf(1d - alpha);
+            this.beta = numFactory.numOf(beta);
+            this.oneMinusBeta = numFactory.numOf(1d - beta);
+            this.phaseRatio = numFactory.numOf(phaseRatio);
+            this.alphaSquared = numFactory.numOf(alpha).pow(2);
+            this.oneMinusAlphaSquared = numFactory.numOf(1 - alpha).pow(2);
         }
 
         @Override
-        protected Num calculate(int index) {
-            NumFactory numFactory = getBarSeries().numFactory();
-            if (index == 0) {
-                return indicator.getValue(index).minus(e0Indicator.getValue(index)).multipliedBy(numFactory.numOf(1d - beta));
+        protected State calculate(int index) {
+            Num source = indicator.getValue(index);
+            State previous = index == 0 ? null : getValue(index - 1);
+
+            Num e0 = source.multipliedBy(oneMinusAlpha);
+            if (previous != null) {
+                e0 = e0.plus(alpha.multipliedBy(previous.e0()));
             }
 
-            return indicator.getValue(index)
-                            .minus(e0Indicator.getValue(index))
-                            .multipliedBy(numFactory.numOf(1d - beta))
-                            .plus(numFactory.numOf(beta).multipliedBy(getValue(
-                                index - 1)));
-        }
-
-        @Override
-        public int getCountOfUnstableBars() {
-            return 0;
-        }
-    }
-
-    private static class E2Indicator extends RecursiveCachedIndicator<Num> {
-        private final E0Indicator e0Indicator;
-        private final E1Indicator e1Indicator;
-        private final NzIndicator nzPrevJmaIndicator;
-        private final double phaseRatio;
-        private final double alpha;
-
-        public E2Indicator(E0Indicator e0Indicator, E1Indicator e1Indicator, JMAIndicator jmaIndicator, double phaseRatio, double alpha) {
-            super(e0Indicator.getBarSeries());
-
-            this.e0Indicator = e0Indicator;
-            this.e1Indicator = e1Indicator;
-            this.nzPrevJmaIndicator = new NzIndicator(new PreviousValueIndicator(jmaIndicator));
-            this.phaseRatio = phaseRatio;
-            this.alpha = alpha;
-        }
-
-        @Override
-        protected Num calculate(int index) {
-            NumFactory numFactory = getBarSeries().numFactory();
-            if (index == 0) {
-                return e0Indicator.getValue(index)
-                                  .plus(e1Indicator.getValue(index).multipliedBy(numFactory.numOf(phaseRatio)))
-                                  .minus(nzPrevJmaIndicator.getValue(index))
-                                  .multipliedBy(numFactory.numOf(1 - alpha).pow(2));
+            Num e1 = source.minus(e0).multipliedBy(oneMinusBeta);
+            if (previous != null) {
+                e1 = e1.plus(beta.multipliedBy(previous.e1()));
             }
 
-            return e0Indicator.getValue(index).plus(e1Indicator.getValue(index).multipliedBy(numFactory.numOf(phaseRatio))).minus(nzPrevJmaIndicator.getValue(
-                index)).multipliedBy(numFactory.numOf(1 - alpha).pow(2)).plus(numFactory.numOf(alpha).pow(2).multipliedBy(getValue(index - 1)));
+            // the previous JMA value; zero before the first bar of the series and where it is NaN
+            Num previousJma = previous == null || index - 1 < getBarSeries().getBeginIndex() ? zero : previous.jma();
+            if (previousJma.isNaN()) {
+                previousJma = zero;
+            }
+
+            Num e2 = e0.plus(e1.multipliedBy(phaseRatio)).minus(previousJma).multipliedBy(oneMinusAlphaSquared);
+            if (previous != null) {
+                e2 = e2.plus(alphaSquared.multipliedBy(previous.e2()));
+            }
+
+            Num jma = previous == null ? e2 : e2.plus(previous.jma());
+            return new State(e0, e1, e2, jma);
         }
 
         @Override

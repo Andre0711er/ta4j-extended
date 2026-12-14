@@ -37,9 +37,6 @@ import org.ta4j.core.num.NumFactory;
 public class RecursiveIndicatorsLateQueryTest {
 
     private static final int BARS = 10_000;
-    // the ta4j-extended range filter is quadratic (nested smooth-range reads); fewer bars still overflow a plain
-    // CachedIndicator on the small stack
-    private static final int RANGE_FILTER_BARS = 5_000;
     private static final int GROWTH_BARS = 200;
     private static final long SMALL_STACK = 256 * 1024;
 
@@ -72,9 +69,10 @@ public class RecursiveIndicatorsLateQueryTest {
                 of("Trailing", BARS, s -> TrailingIndicator.ema(s, 20, 5_000, TrailingIndicator.Direction.UP)),
                 of("GChannelUpper", BARS, s -> new GChannelFacade(new ClosePriceIndicator(s), 100).upper()),
                 of("GChannelLower", BARS, s -> new GChannelFacade(new ClosePriceIndicator(s), 100).lower()),
-                of("RangeFilterRising", RANGE_FILTER_BARS,
+                of("RangeFilter", BARS, s -> new RangeFilterIndicator(s, 100, 3.0)),
+                of("RangeFilterRising", BARS,
                         s -> new RangeFilterRisingIndicator(new RangeFilterIndicator(s, 100, 3.0))),
-                of("RangeFilterFalling", RANGE_FILTER_BARS,
+                of("RangeFilterFalling", BARS,
                         s -> new RangeFilterFallingIndicator(new RangeFilterIndicator(s, 100, 3.0))));
     }
 

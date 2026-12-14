@@ -3,6 +3,7 @@ package org.ta4j.core.indicators.rangefilter;
 import org.ta4j.core.BarSeries;
 import org.ta4j.core.Indicator;
 import org.ta4j.core.indicators.CachedIndicator;
+import org.ta4j.core.indicators.RecursiveCachedIndicator;
 import org.ta4j.core.indicators.helpers.ClosePriceIndicator;
 import org.ta4j.core.num.Num;
 
@@ -135,6 +136,8 @@ import org.ta4j.core.num.Num;
 public class RangeFilterIndicator extends CachedIndicator<Num> {
     private final Indicator<Num> indicator;
     private final SmoothRangeIndicator smoothRangeIndicator;
+    // derived from the two sources, so not part of the serialized indicator
+    private final transient StateIndicator state;
 
     public RangeFilterIndicator(BarSeries series, int barCount, double multiplier) {
         this(new ClosePriceIndicator(series), barCount, multiplier);
@@ -145,55 +148,65 @@ public class RangeFilterIndicator extends CachedIndicator<Num> {
     }
 
     public RangeFilterIndicator(Indicator<Num> indicator, SmoothRangeIndicator smoothRangeIndicator) {
-        super(indicator);
+        super(indicator.getBarSeries(), indicator, smoothRangeIndicator);
 
         this.indicator = indicator;
         this.smoothRangeIndicator = smoothRangeIndicator;
+        this.state = new StateIndicator(indicator, smoothRangeIndicator);
     }
 
     @Override protected Num calculate(int index) {
-        // PineScript: nz(rngfilt[1]) — replaces na with 0.
-        //
-        // NOTE: We intentionally do NOT call getValue(index - 1) here, because that would
-        // cause deep recursion (StackOverflowError) for large un-cached index values.
-        // Instead, we iterate from 0 to `index` to build up the running filter value.
-        // CachedIndicator ensures calculate(i) is only ever called once per index, so the
-        // repeated iteration is not a correctness problem; it is at most O(N) work per call.
-        Num prevValue = getBarSeries().numFactory().zero();
-
-        for (int i = 0; i <= index; i++) {
-            Num x = indicator.getValue(i);
-            Num r = smoothRangeIndicator.getValue(i);
-            Num rngfilt;
-
-            if (x.isGreaterThan(prevValue)) {
-                if (x.minus(r).isLessThan(prevValue)) {
-                    rngfilt = prevValue;
-                } else {
-                    rngfilt = x.minus(r);
-                }
-            } else {
-                if (x.plus(r).isGreaterThan(prevValue)) {
-                    rngfilt = prevValue;
-                } else {
-                    rngfilt = x.plus(r);
-                }
-            }
-
-            if (i == index) {
-                return rngfilt;
-            }
-
-            if (!Num.isNaNOrNull(rngfilt)) {
-                prevValue = rngfilt;
-            }
-        }
-
-        // unreachable, but required by the compiler
-        return getBarSeries().numFactory().zero();
+        return index < 0 ? getBarSeries().numFactory().zero() : state.getValue(index).value();
     }
 
     @Override public int getCountOfUnstableBars() {
         return smoothRangeIndicator.getCountOfUnstableBars();
+    }
+
+    /**
+     * The filter of one bar.
+     *
+     * @param value   the filter value, NaN while the source or the smooth range is NaN
+     * @param carried the latest value that is not NaN, 0 before the first one: what the next bar starts from
+     */
+    private record State(Num value, Num carried) {
+    }
+
+    /**
+     * One state per bar, read from the cached previous one: linear over a series, and the base class fills a late first query iteratively.
+     */
+    private static final class StateIndicator extends RecursiveCachedIndicator<State> {
+        private final Indicator<Num> indicator;
+        private final SmoothRangeIndicator smoothRangeIndicator;
+
+        private StateIndicator(Indicator<Num> indicator, SmoothRangeIndicator smoothRangeIndicator) {
+            super(indicator.getBarSeries(), indicator, smoothRangeIndicator);
+
+            this.indicator = indicator;
+            this.smoothRangeIndicator = smoothRangeIndicator;
+        }
+
+        @Override
+        protected State calculate(int index) {
+            // an empty series begins at -1
+            boolean first = index <= Math.max(0, getBarSeries().getBeginIndex());
+            Num previous = first ? getBarSeries().numFactory().zero() : getValue(index - 1).carried();
+            Num x = indicator.getValue(index);
+            Num r = smoothRangeIndicator.getValue(index);
+            Num value;
+
+            if (x.isGreaterThan(previous)) {
+                value = x.minus(r).isLessThan(previous) ? previous : x.minus(r);
+            } else {
+                value = x.plus(r).isGreaterThan(previous) ? previous : x.plus(r);
+            }
+
+            return new State(value, Num.isNaNOrNull(value) ? previous : value);
+        }
+
+        @Override
+        public int getCountOfUnstableBars() {
+            return smoothRangeIndicator.getCountOfUnstableBars();
+        }
     }
 }
