@@ -49,13 +49,13 @@ public class CMAIndicator extends RecursiveCachedIndicator<Num> {
         Num err = getBarSeries().numFactory().one();
         Num kPrev = getBarSeries().numFactory().one();
         Num k = getBarSeries().numFactory().one();
+        Num two = getBarSeries().numFactory().two();
 
-        for (int i = 0; i < 5000; i++) {
-            if (err.isGreaterThan(tolerance)) {
-                k = v3.multipliedBy(kPrev).multipliedBy(getBarSeries().numFactory().numOf(2).minus(kPrev));
-                err = kPrev.minus(k);
-                kPrev = k;
-            }
+        // Iterate until the gain has converged (at most 5000 steps); further steps would not change k.
+        for (int i = 0; i < 5000 && err.isGreaterThan(tolerance); i++) {
+            k = v3.multipliedBy(kPrev).multipliedBy(two.minus(kPrev));
+            err = kPrev.minus(k);
+            kPrev = k;
         }
 
         return prevValueOrSrc.plus(k.multipliedBy(sma.getValue(index).minus(prevValueOrSrc)));
