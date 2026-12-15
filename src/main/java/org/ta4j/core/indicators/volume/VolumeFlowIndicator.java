@@ -30,7 +30,9 @@ public class VolumeFlowIndicator extends AbstractIndicator<Num> {
     public VolumeFlowIndicator(Indicator<Num> indicator, int barCount, double coef, double vcoef) {
         super(indicator.getBarSeries());
 
-        UnaryOperationIndicator log = UnaryOperationIndicator.log(indicator);
+        // The log is read several times per bar (the difference to the previous bar and the window of the standard
+        // deviation): compute it once per bar, a logarithm of a DecimalNum is expensive.
+        Indicator<Num> log = new CachedValueIndicator(UnaryOperationIndicator.log(indicator));
         NzIndicator prevLog = new NzIndicator(new PreviousValueIndicator(log));
         BinaryOperationIndicator inter = BinaryOperationIndicator.difference(log, prevLog);
         StandardDeviationIndicator vinter = new StandardDeviationIndicator(inter, 30);
@@ -70,6 +72,26 @@ public class VolumeFlowIndicator extends AbstractIndicator<Num> {
     @Override
     public int getCountOfUnstableBars() {
         return volumeFlowIndicator.getCountOfUnstableBars();
+    }
+
+    private static final class CachedValueIndicator extends CachedIndicator<Num> {
+        private final Indicator<Num> source;
+
+        private CachedValueIndicator(Indicator<Num> source) {
+            super(source);
+
+            this.source = source;
+        }
+
+        @Override
+        protected Num calculate(int index) {
+            return source.getValue(index);
+        }
+
+        @Override
+        public int getCountOfUnstableBars() {
+            return source.getCountOfUnstableBars();
+        }
     }
 
     private static final class VPCIndicator extends CachedIndicator<Num> {

@@ -1,15 +1,20 @@
 package org.ta4j.core.indicators.volume;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.ta4j.core.Bar;
 import org.ta4j.core.BarSeries;
+import org.ta4j.core.BaseBar;
 import org.ta4j.core.Indicator;
+import org.ta4j.core.RandomWalkSeries;
 import org.ta4j.core.TestdataReader;
 import org.ta4j.core.indicators.AbstractIndicatorTest;
+import org.ta4j.core.indicators.helpers.ClosePriceIndicator;
 import org.ta4j.core.num.DecimalNumFactory;
 import org.ta4j.core.num.DoubleNumFactory;
 import org.ta4j.core.num.Num;
@@ -49,5 +54,58 @@ public class VolumeFlowIndicatorTest extends AbstractIndicatorTest<Indicator<Num
         } else if (numFactory instanceof DecimalNumFactory) {
             assertEquals(10.7, value3.doubleValue(), 0.1);
         }
+    }
+
+    @Test
+    public void theValuesEqualTheFormerUncachedLogarithm() {
+        assertSameValues(new LegacyVolumeFlowIndicator(data, 130, 0.2, 2.5),
+                new VolumeFlowIndicator(data, 130, 0.2, 2.5), "btcusdt");
+
+        BarSeries walk = RandomWalkSeries.build(numFactory, 2_000);
+        assertSameValues(new LegacyVolumeFlowIndicator(walk, 14, 0.5, 1.5),
+                new VolumeFlowIndicator(walk, 14, 0.5, 1.5), "random walk");
+
+        Indicator<Num> close = new ClosePriceIndicator(walk);
+        assertSameValues(new LegacyVolumeFlowIndicator(close, 30, 0.2, 2.5),
+                new VolumeFlowIndicator(close, 30, 0.2, 2.5), "close as source");
+    }
+
+    @Test
+    public void aReplacedLastBarGivesTheValuesOfTheFormerImplementation() {
+        BarSeries series = RandomWalkSeries.build(numFactory, 300);
+        Indicator<Num> indicator = new VolumeFlowIndicator(series, 14, 0.2, 2.5);
+        Indicator<Num> legacy = new LegacyVolumeFlowIndicator(series, 14, 0.2, 2.5);
+        for (int i = 0; i <= series.getEndIndex(); i++) {
+            indicator.getValue(i);
+            legacy.getValue(i);
+        }
+        Bar last = series.getBar(299);
+        Num jump = last.getHighPrice().multipliedBy(numFactory.two());
+        series.addBar(new BaseBar(last.getTimePeriod(), last.getBeginTime(), last.getEndTime(), last.getOpenPrice(),
+                jump, last.getLowPrice(), jump, last.getVolume(), last.getAmount(), last.getTrades()), true);
+        assertEquals(legacy.getValue(299), indicator.getValue(299));
+        RandomWalkSeries.append(series, 1);
+        assertEquals(legacy.getValue(300), indicator.getValue(300));
+    }
+
+    @Test
+    public void aMovingSeriesGivesTheValuesOfTheFormerImplementation() {
+        BarSeries full = RandomWalkSeries.build(numFactory, 600);
+        BarSeries series = RandomWalkSeries.build(numFactory, 0);
+        series.setMaximumBarCount(80);
+        Indicator<Num> indicator = new VolumeFlowIndicator(series, 14, 0.2, 2.5);
+        Indicator<Num> legacy = new LegacyVolumeFlowIndicator(series, 14, 0.2, 2.5);
+        for (int i = 0; i <= full.getEndIndex(); i++) {
+            series.addBar(full.getBar(i));
+            assertEquals(legacy.getValue(i), indicator.getValue(i), "bar " + i);
+        }
+        assertTrue(series.getBeginIndex() > 0);
+    }
+
+    private static void assertSameValues(Indicator<Num> expected, Indicator<Num> actual, String label) {
+        for (int i = actual.getBarSeries().getBeginIndex(); i <= actual.getBarSeries().getEndIndex(); i++) {
+            assertEquals(expected.getValue(i), actual.getValue(i), label + ", bar " + i);
+        }
+        assertEquals(expected.getCountOfUnstableBars(), actual.getCountOfUnstableBars(), label + ", unstable bars");
     }
 }
