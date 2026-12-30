@@ -15,8 +15,6 @@ import org.ta4j.core.RandomWalkSeries;
 import org.ta4j.core.TestdataReader;
 import org.ta4j.core.indicators.AbstractIndicatorTest;
 import org.ta4j.core.indicators.helpers.ClosePriceIndicator;
-import org.ta4j.core.num.DecimalNumFactory;
-import org.ta4j.core.num.DoubleNumFactory;
 import org.ta4j.core.num.Num;
 import org.ta4j.core.num.NumFactory;
 
@@ -46,14 +44,7 @@ public class VolumeFlowIndicatorTest extends AbstractIndicatorTest<Indicator<Num
 
         // TV: 12.1 Date: 2025-Dec-31 11:00
         Num value3 = indicator.getValue(data.getEndIndex() - 12);
-
-        // the value differs in the case of a DoubleNumFactory and DecimalNumFactory due to the different precision
-        // of the underlying number types
-        if (numFactory instanceof DoubleNumFactory) {
-            assertEquals(12.1, value3.doubleValue(), 0.1);
-        } else if (numFactory instanceof DecimalNumFactory) {
-            assertEquals(10.7, value3.doubleValue(), 0.1);
-        }
+        assertEquals(12.1, value3.doubleValue(), 0.1);
     }
 
     @Test
